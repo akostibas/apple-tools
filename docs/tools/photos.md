@@ -13,6 +13,9 @@ image into the tool's output directory.
 
 ## Actions
 
+- **albums** — list your own and shared albums with their `name`, `type`
+  (`own` or `shared`) and item `count`. Automatic albums such as Screenshots are
+  left out, though `search --album` still accepts them.
 - **search** — find photos and return their metadata (id, dimensions, filename,
   created/modified dates, location, favorite flag, and `people`: the named
   people Photos recognized in it; unnamed faces are left out). Matching is layered:
@@ -44,6 +47,7 @@ Run `apple-tools photos --help` for the exact parameters of each action.
 ## Examples
 
 ```bash
+apple-tools photos albums
 apple-tools photos search --query "beach" --start 2026-06-01 --limit 10
 apple-tools photos search --person "Sandy Ford"
 apple-tools photos search --match people
@@ -71,6 +75,7 @@ apple-tools photos import --path ~/Downloads/receipt.jpg --path ~/Desktop/clip.m
 - **Import picks photo vs. video by file extension.** Anything that isn't an
   image or movie type (PDFs, audio) is refused per file. Imported videos get an
   id but, like all videos, don't show up in `search` and can't be `fetch`ed.
+- **An album's `count` includes videos**, so it can exceed what `search` returns.
 - **Images only; videos are invisible.** Every fetch predicate is
   `mediaType == image` (`searchAllPhotos`, `searchInAlbum`, PSI, and person
   search all pin it), so videos never appear in results and can't be fetched.

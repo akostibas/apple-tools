@@ -4,11 +4,11 @@ import Photos
 public struct PhotosTool: ProbeTool {
     public let definition = ToolDefinition(
         name: "photos",
-        description: "Access the Apple Photos library. Actions: 'search' (find photos by keyword, date, or album), 'fetch' (export a photo into the local output dir; returns its path), 'import' (add image or video files to the library; returns their new ids).",
+        description: "Access the Apple Photos library. Actions: 'albums' (list your own and shared albums), 'search' (find photos by keyword, date, or album), 'fetch' (export a photo into the local output dir; returns its path), 'import' (add image or video files to the library; returns their new ids).",
         parameters: ParameterSchema(
             type_: "object",
             properties: [
-                "action": PropertySchema(type_: "string", description: "search, fetch, or import"),
+                "action": PropertySchema(type_: "string", description: "albums, search, fetch, or import"),
                 "query": PropertySchema(type_: "string", description: "Search keyword — matches ML-recognized content (car, dog, beach), people, and filenames (for search). Each result is tagged `matched: person|content|filename`.",
                     summary: "Keyword matched against ML content, people, filenames", actions: ["search"]),
                 "person": PropertySchema(type_: "string", description: "Restrict results to photos OF a recognized person by name (e.g. 'Sandy Ford'). Uses Photos face recognition. Results are tagged `matched: person` (for search)",
@@ -38,6 +38,8 @@ public struct PhotosTool: ProbeTool {
         ),
         cliSummary: "Search the Apple Photos library, export photos, and import files into it.",
         actions: [
+            ActionHelp(name: "albums", summary: "List your own and shared albums",
+                example: "apple-tools photos albums"),
             ActionHelp(name: "search", summary: "Find photos by keyword, date, person, or album",
                 example: "apple-tools photos search [--query <text>] [--person <name>] [--album <name>] [--start <d>] [--end <d>] [--match <type>] [--limit <n>]"),
             ActionHelp(name: "fetch", summary: "Export a photo into the output dir; returns its path",
@@ -50,6 +52,7 @@ public struct PhotosTool: ProbeTool {
     public let host: ToolHost
 
     public let accessPolicy: ToolAccessPolicy = .perAction([
+        "albums": .read,
         "search": .read,
         "fetch":  .read,
         "import": .readWrite,
@@ -69,6 +72,8 @@ public struct PhotosTool: ProbeTool {
         }
 
         switch action {
+        case "albums":
+            return listAlbums()
         case "search":
             let query = params?["query"]?.value as? String
             let person = params?["person"]?.value as? String
@@ -90,7 +95,7 @@ public struct PhotosTool: ProbeTool {
             guard !paths.isEmpty else { return ("missing required parameter: path", true) }
             return importFiles(paths)
         default:
-            return ("unknown action: \(action) (use search, fetch, or import)", true)
+            return ("unknown action: \(action) (use albums, search, fetch, or import)", true)
         }
     }
 
@@ -343,6 +348,13 @@ public struct PhotosTool: ProbeTool {
             response["scanned"] = examined
         }
         return (withPeople(response), false)
+    }
+
+    private func listAlbums() -> (String, Bool) {
+        let albums = PhotosIntegration.listAlbums().map {
+            ["name": $0.name, "type": $0.shared ? "shared" : "own", "count": $0.count] as [String: Any]
+        }
+        return (jsonEncode(["count": albums.count, "albums": albums] as [String: Any]), false)
     }
 
     // MARK: - People (face recognition)
