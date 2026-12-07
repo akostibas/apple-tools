@@ -303,6 +303,18 @@ final class NotesReadOnlyTests: ReadOnlyCase {
 
 final class PhotosReadOnlyTests: ReadOnlyCase {
     private var tool: PhotosTool { PhotosTool(host: host) }
+
+    func testListedAlbumsCanBeSearched() throws {
+        try LiveTest.reads("photos", "albums")
+        let albums = rows(try call(tool, ["action": "albums"]), "albums")
+        try XCTSkipIf(albums.isEmpty, "this library has no albums")
+        // One of each type: shared albums are a different PhotoKit class.
+        for type in Set(albums.compactMap { $0["type"] as? String }) {
+            let name = try XCTUnwrap(albums.first { $0["type"] as? String == type }?["name"] as? String)
+            let result = try call(tool, ["action": "search", "album": name, "limit": 1])
+            XCTAssertNotNil(result["photos"], "a listed \(type) album could not be searched")
+        }
+    }
     /// Keyword search can't be discovered by listing, so try common subjects and keep what hits.
     private let subjects = ["person", "dog", "cat", "car", "tree", "food", "beach", "sky", "water", "building"]
 

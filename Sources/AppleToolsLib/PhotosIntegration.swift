@@ -124,6 +124,19 @@ public enum PhotosIntegration {
         return PHAsset.fetchAssets(with: fetchOptions)
     }
 
+    /// Own and shared albums, by name. Smart albums are left out.
+    public static func listAlbums() -> [(name: String, shared: Bool, count: Int)] {
+        var albums: [(name: String, shared: Bool, count: Int)] = []
+        PHAssetCollection.fetchAssetCollections(with: .album, subtype: .any, options: nil)
+            .enumerateObjects { album, _, _ in
+                guard let name = album.localizedTitle else { return }
+                // estimatedAssetCount can be NSNotFound, so count by fetching.
+                albums.append((name, album.assetCollectionSubtype == .albumCloudShared,
+                               PHAsset.fetchAssets(in: album, options: nil).count))
+            }
+        return albums.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
     /// Find an album by exact localized title. Checks user albums first, then
     /// smart albums.
     public static func findAlbum(name: String) -> PHAssetCollection? {
