@@ -674,17 +674,24 @@ public struct EmailTool: ProbeTool {
         // attachment straight out of the .emlx. Works for archived mail, not
         // just INBOX. Falls back to AppleScript on any non-definitive failure
         // (unsupported mailbox layout, corrupt file, MIME we can't parse).
-        if let response = fetchAttachmentViaEnvelopeIndex(id: id, filename: filename) {
+        var located = false
+        if let response = fetchAttachmentViaEnvelopeIndex(id: id, filename: filename, located: &located) {
             return response
         }
         Log.info("email.fetch_attachment: falling back to AppleScript for id=\(id.prefix(40))…")
-        return fetchAttachmentViaAppleScript(id: id, filename: filename)
+        let response = fetchAttachmentViaAppleScript(id: id, filename: filename)
+        // The fallback searches INBOX only, so its "not found" is wrong for a message
+        // the index already found elsewhere; that wording sent callers chasing a missing message.
+        if located, response.1, response.0.hasPrefix("message not found") {
+            return ("found the message, but Mail could not provide its attachment: \(id)", true)
+        }
+        return response
     }
 
     /// Returns nil to signal "fall back to AppleScript". Returns a response
     /// (possibly an error response) when the Envelope Index path reached a
-    /// definitive outcome.
-    private func fetchAttachmentViaEnvelopeIndex(id: String, filename: String?) -> (String, Bool)? {
+    /// definitive outcome. Sets `located` once the index has found the message.
+    private func fetchAttachmentViaEnvelopeIndex(id: String, filename: String?, located: inout Bool) -> (String, Bool)? {
         let location: EmailSearch.MessageLocation?
         do {
             location = try EmailSearch.resolveMessageID(id)
@@ -695,6 +702,7 @@ public struct EmailTool: ProbeTool {
             // Message-ID not in Envelope Index. Definitive: not found.
             return ("message not found: \(id)", true)
         }
+        located = true
         // A message Mail has indexed but never written to disk reads as "no
         // path" here, which is indistinguishable from an unsupported layout.
         // Ask Mail for the body before giving up: mail that is filed without

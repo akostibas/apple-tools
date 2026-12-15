@@ -352,37 +352,29 @@ enum EmailMessage {
         // Format: mime/type; k1=v1; k2="v2"; ...
         let parts = raw.components(separatedBy: ";")
         let mime = parts.first?.trimmingCharacters(in: .whitespaces).lowercased() ?? "text/plain"
-        var params: [String: String] = [:]
-        for part in parts.dropFirst() {
-            let kv = part.components(separatedBy: "=")
-            guard kv.count >= 2 else { continue }
-            let k = kv[0].trimmingCharacters(in: .whitespaces).lowercased()
-            var v = kv.dropFirst().joined(separator: "=").trimmingCharacters(in: .whitespaces)
-            if v.hasPrefix("\"") && v.hasSuffix("\"") && v.count >= 2 {
-                v = String(v.dropFirst().dropLast())
-            }
-            params[k] = v
-        }
-        return ContentType(mime: mime, params: params)
+        let (plain, extended) = parseParameters(parts.dropFirst())
+        return ContentType(mime: mime, params: plain.merging(extended) { _, ext in ext })
     }
 
     /// Parse Content-Disposition: returns disposition ("attachment"/"inline") and filename.
     ///
-    /// Handles both filename encodings and their precedence:
-    ///   - `filename` — a plain (optionally quoted) value, possibly carrying
-    ///     RFC 2047 encoded-words (`=?UTF-8?B?…?=`).
-    ///   - `filename*` — RFC 2231 extended syntax (`charset'lang'pct-encoded`),
-    ///     which is percent-decoding, NOT RFC 2047. Running decodeRFC2047 on it
-    ///     leaves the raw `UTF-8''na%C3%AFve.pdf` garbage (issue #27).
-    /// Per RFC 6266, `filename*` wins over `filename` when both are present —
-    /// but only after each is decoded with the correct scheme.
+    /// A plain `filename` may carry RFC 2047 encoded-words; the RFC 2231 forms
+    /// (`filename*`, `filename*0`…) are percent-decoding, NOT RFC 2047 (issue #27).
+    /// Per RFC 6266 the RFC 2231 form wins when both are present.
     static func parseDisposition(_ raw: String?) -> (disposition: String?, filename: String?) {
         guard let raw = raw, !raw.isEmpty else { return (nil, nil) }
         let parts = raw.components(separatedBy: ";")
         let dispo = parts.first?.trimmingCharacters(in: .whitespaces).lowercased()
-        var plainFilename: String?
-        var extFilename: String?
-        for part in parts.dropFirst() {
+        let (plain, extended) = parseParameters(parts.dropFirst())
+        return (dispo, extended["filename"] ?? plain["filename"].map(decodeRFC2047))
+    }
+
+    /// Splits `k=v` parameters into plain values and RFC 2231 values. The RFC 2231
+    /// ones (`k*`, and continuations `k*0`, `k*1*`, …) are joined and decoded under `k`.
+    static func parseParameters(_ parts: ArraySlice<String>) -> (plain: [String: String], extended: [String: String]) {
+        var plain: [String: String] = [:]
+        var segments: [String: [(index: Int, encoded: Bool, value: String)]] = [:]
+        for part in parts {
             let kv = part.components(separatedBy: "=")
             guard kv.count >= 2 else { continue }
             let k = kv[0].trimmingCharacters(in: .whitespaces).lowercased()
@@ -390,36 +382,51 @@ enum EmailMessage {
             if v.hasPrefix("\"") && v.hasSuffix("\"") && v.count >= 2 {
                 v = String(v.dropFirst().dropLast())
             }
-            if k == "filename*" {
-                extFilename = decodeRFC2231Value(v)
-            } else if k == "filename" {
-                plainFilename = decodeRFC2047(v)
+            guard let star = k.firstIndex(of: "*") else {
+                plain[k] = v
+                continue
             }
+            let base = String(k[..<star])
+            var rest = k[k.index(after: star)...]
+            if rest.isEmpty {
+                segments[base, default: []].append((0, true, v))
+                continue
+            }
+            let encoded = rest.hasSuffix("*")
+            if encoded { rest = rest.dropLast() }
+            guard let index = Int(rest) else { continue }
+            segments[base, default: []].append((index, encoded, v))
         }
-        return (dispo, extFilename ?? plainFilename)
+
+        var extended: [String: String] = [:]
+        for (base, segs) in segments {
+            let ordered = segs.sorted { $0.index < $1.index }
+            var charset = "utf-8"
+            var bytes = [UInt8]()
+            for (i, seg) in ordered.enumerated() {
+                guard seg.encoded else {
+                    bytes.append(contentsOf: Array(seg.value.utf8))
+                    continue
+                }
+                var value = Substring(seg.value)
+                // Only the first segment carries `charset'lang'`; lang is ignored.
+                if i == 0, let q1 = value.firstIndex(of: "'"),
+                   let q2 = value[value.index(after: q1)...].firstIndex(of: "'") {
+                    if q1 > value.startIndex { charset = String(value[..<q1]) }
+                    value = value[value.index(after: q2)...]
+                }
+                bytes.append(contentsOf: percentDecode(value))
+            }
+            let data = Data(bytes)
+            extended[base] = String(data: data, encoding: encodingFor(charset: charset))
+                ?? String(data: data, encoding: .utf8)
+                ?? String(decoding: data, as: UTF8.self)
+        }
+        return (plain, extended)
     }
 
-    /// Decode an RFC 2231 extended-parameter value: `charset'lang'pct-encoded`
-    /// (the `lang` field is optional and ignored). A bare percent-encoded value
-    /// with no `charset'lang'` prefix is also accepted (defaults to UTF-8).
-    /// Continuation segments (`filename*0*`, `filename*1*`) are not handled —
-    /// rare in practice; such a value falls back to the plain `filename`.
-    static func decodeRFC2231Value(_ raw: String) -> String {
-        var charset = "utf-8"
-        var encoded = raw
-        // Extended syntax has exactly two single-quotes delimiting charset and
-        // lang. Only treat it as such when both are present.
-        if let firstQuote = raw.firstIndex(of: "'") {
-            let afterFirst = raw.index(after: firstQuote)
-            if let secondQuote = raw[afterFirst...].firstIndex(of: "'") {
-                let cs = String(raw[raw.startIndex..<firstQuote])
-                if !cs.isEmpty { charset = cs }
-                encoded = String(raw[raw.index(after: secondQuote)...])
-            }
-        }
-
-        // Percent-decode to raw bytes, then interpret with the declared charset.
-        let chars = Array(encoded.utf8)
+    private static func percentDecode(_ s: Substring) -> [UInt8] {
+        let chars = Array(s.utf8)
         var bytes = [UInt8]()
         bytes.reserveCapacity(chars.count)
         var i = 0
@@ -433,11 +440,7 @@ enum EmailMessage {
                 i += 1
             }
         }
-        let data = Data(bytes)
-        let enc = encodingFor(charset: charset)
-        return String(data: data, encoding: enc)
-            ?? String(data: data, encoding: .utf8)
-            ?? encoded
+        return bytes
     }
 
     /// Recursive MIME tree walker. Collects decoded text parts, html parts, and attachments.

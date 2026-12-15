@@ -499,6 +499,62 @@ final class EmailMessageTests: XCTestCase {
         XCTAssertEqual(parsed.attachments.first?.filename, "naïve plan.pdf")
     }
 
+    // MARK: - RFC 2231 continuations (long filenames split into pieces)
+
+    func testParseDispositionJoinsPlainContinuations() {
+        let (_, filename) = EmailMessage.parseDisposition(
+            "attachment; filename*0=\"Proposal - 816 Main St, El Cerrit\"; filename*1=\"o, CA.pdf\"")
+        XCTAssertEqual(filename, "Proposal - 816 Main St, El Cerrito, CA.pdf")
+    }
+
+    func testParseDispositionJoinsEncodedContinuationsInIndexOrder() {
+        // Segments out of order; only the first carries charset'lang'; a plain
+        // segment mixed in is taken literally.
+        let (_, filename) = EmailMessage.parseDisposition(
+            "attachment; filename*2=\" plan.pdf\"; filename*0*=UTF-8''na%C3%AF; filename*1*=ve")
+        XCTAssertEqual(filename, "naïve plan.pdf")
+    }
+
+    func testParseDispositionContinuationWinsOverPlain() {
+        let (_, filename) = EmailMessage.parseDisposition(
+            "attachment; filename=\"short.pdf\"; filename*0=\"long-\"; filename*1=\"name.pdf\"")
+        XCTAssertEqual(filename, "long-name.pdf")
+    }
+
+    func testParseContentTypeJoinsNameContinuations() {
+        let ct = EmailMessage.parseContentType(
+            "application/octet-stream; name*0=\"long-\"; name*1=\"name.pdf\"")
+        XCTAssertEqual(ct.name, "long-name.pdf")
+    }
+
+    func testSplitFilenameAttachmentEndToEnd() throws {
+        // Header shape a real quoting tool sent: folded, split across *0/*1,
+        // and typed octet-stream so the extension is the only type hint.
+        let raw = """
+        Subject: proposal
+        Content-Type: multipart/mixed; boundary="B"
+
+        --B
+        Content-Type: text/plain
+
+        attached
+        --B
+        Content-Transfer-Encoding: base64
+        Content-Disposition: attachment;
+        \tfilename*0="Proposal # 0016063 - V1 - 123 Example Street, Springfi";
+        \tfilename*1="eld, CA, 94000 - 2026-12-10T13:00:11.pdf"
+        Content-Type: application/octet-stream;
+        \tname*0="Proposal # 0016063 - V1 - 123 Example Street, Springfi";
+        \tname*1="eld, CA, 94000 - 2026-12-10T13:00:11.pdf"
+
+        aGVsbG8=
+        --B--
+        """
+        let parsed = try EmailMessage.parseRFC822(raw.data(using: .utf8)!)
+        XCTAssertEqual(parsed.attachments.map(\.filename),
+                       ["Proposal # 0016063 - V1 - 123 Example Street, Springfield, CA, 94000 - 2026-12-10T13:00:11.pdf"])
+    }
+
     // MARK: - stripHTML entity decoding (issue #29)
 
     func testStripHTMLDecodesBasicEntities() {
