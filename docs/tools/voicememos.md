@@ -13,13 +13,19 @@ Recognition and **macOS 26+** (on-device `SpeechTranscriber`); on older systems
 ## Actions
 
 - **folders** — every folder with its recording `count` (empty folders
-  included), plus `unfiled_count` for recordings in no folder. A folder `name`
-  works verbatim as `--folder` on list/search.
+  included), plus `unfiled_count` for recordings in no folder and
+  `recently_deleted_count`. Counts match the Voice Memos sidebar. A folder
+  `name` works verbatim as `--folder` on list/search.
 - **list** — recent recordings, newest first. Defaults to the **last 30 days**;
   pass `--all` for the full history. Optional `--folder`, `--start-date` /
   `--end-date`, `--limit`.
 - **search** — filter the **full** history by title substring (`--query`),
   `--folder`, and/or date range. No default window — the filters are the scope.
+
+list and search skip Recently Deleted by default and report how many matches
+they hid (`hidden_deleted_count`); `--include-deleted` returns them too, marked
+`deleted` with a `deleted_at` date. Each recording carries `folder` (null when
+it's in no folder).
 - **export** — copy a recording's `.m4a` into the output dir and return its
   path (by `--id` from list/search). `--with-waveform` also exports the
   `.waveform` sidecar if present.
@@ -38,6 +44,7 @@ Run `apple-tools voicememos --help` for the exact parameters of each action.
 apple-tools voicememos folders
 apple-tools voicememos list --all --folder "Tours"
 apple-tools voicememos search --query "senior living" --start-date 2026-01-01
+apple-tools voicememos search --query "richmond" --include-deleted
 apple-tools voicememos export --id "<RECORDING-ID>" --with-waveform
 apple-tools voicememos transcribe --id "<RECORDING-ID>" --timestamps --inline
 ```

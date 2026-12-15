@@ -21,6 +21,8 @@ final class VoiceMemosIntegrationTests: XCTestCase {
         static let alpha = 100_000_000.0  // 2004-03-...
         static let gamma = 150_000_000.0
         static let beta  = 200_000_000.0  // newest
+        static let delta = 50_000_000.0   // oldest; in Recently Deleted
+        static let deltaDeleted = 210_000_000.0
     }
 
     /// Build the fixture store. Two recordings have audio on disk (available),
@@ -35,11 +37,13 @@ final class VoiceMemosIntegrationTests: XCTestCase {
             INSERT INTO ZFOLDER (Z_PK, ZENCRYPTEDNAME) VALUES (1, 'Amelia');
             CREATE TABLE ZCLOUDRECORDING (
                 Z_PK INTEGER PRIMARY KEY, ZFOLDER INTEGER, ZDATE FLOAT, ZDURATION FLOAT,
-                ZENCRYPTEDTITLE VARCHAR, ZPATH VARCHAR, ZUNIQUEID VARCHAR, ZAUDIODIGEST BLOB
+                ZENCRYPTEDTITLE VARCHAR, ZPATH VARCHAR, ZUNIQUEID VARCHAR, ZAUDIODIGEST BLOB,
+                ZEVICTIONDATE TIMESTAMP
             );
-            INSERT INTO ZCLOUDRECORDING VALUES (1, 1, \(FixtureDate.alpha), 12.4, 'Alpha memo', 'alpha.m4a', 'AAA', x'0a0b0c');
-            INSERT INTO ZCLOUDRECORDING VALUES (2, NULL, \(FixtureDate.beta), 61.6, 'Beta note', 'beta.m4a', 'BBB', NULL);
-            INSERT INTO ZCLOUDRECORDING VALUES (3, 1, \(FixtureDate.gamma), 5.0, 'Gamma', 'gamma.m4a', 'CCC', NULL);
+            INSERT INTO ZCLOUDRECORDING VALUES (1, 1, \(FixtureDate.alpha), 12.4, 'Alpha memo', 'alpha.m4a', 'AAA', x'0a0b0c', NULL);
+            INSERT INTO ZCLOUDRECORDING VALUES (2, NULL, \(FixtureDate.beta), 61.6, 'Beta note', 'beta.m4a', 'BBB', NULL, NULL);
+            INSERT INTO ZCLOUDRECORDING VALUES (3, 1, \(FixtureDate.gamma), 5.0, 'Gamma', 'gamma.m4a', 'CCC', NULL, NULL);
+            INSERT INTO ZCLOUDRECORDING VALUES (4, 1, \(FixtureDate.delta), 3.0, 'Delta memo', 'delta.m4a', 'DDD', NULL, \(FixtureDate.deltaDeleted));
             """
         try runSQLite(dbPath: dir.appendingPathComponent("CloudRecordings.db").path, sql: sql)
 
@@ -150,6 +154,47 @@ final class VoiceMemosIntegrationTests: XCTestCase {
         let fx = try makeFixture(); defer { cleanup(fx) }
         let recs = try XCTUnwrap(VoiceMemosIntegration.list(limit: 1, dbPath: fx.dbPath))
         XCTAssertEqual(recs.map { $0.id }, ["BBB"])
+    }
+
+    // MARK: - Recently Deleted
+
+    func testListExcludesDeletedByDefault() throws {
+        let fx = try makeFixture(); defer { cleanup(fx) }
+        let recs = try XCTUnwrap(VoiceMemosIntegration.list(dbPath: fx.dbPath))
+        XCTAssertFalse(recs.map { $0.id }.contains("DDD"))
+        XCTAssertTrue(recs.allSatisfy { !$0.isDeleted })
+    }
+
+    func testIncludeDeletedReturnsMarkedRecording() throws {
+        let fx = try makeFixture(); defer { cleanup(fx) }
+        let recs = try XCTUnwrap(VoiceMemosIntegration.list(includeDeleted: true, dbPath: fx.dbPath))
+        XCTAssertEqual(recs.map { $0.id }, ["BBB", "CCC", "AAA", "DDD"])
+        let delta = try XCTUnwrap(recs.last)
+        XCTAssertEqual(delta.deletedAt, Date(timeIntervalSinceReferenceDate: FixtureDate.deltaDeleted))
+    }
+
+    func testDeletedCountRespectsFilters() throws {
+        let fx = try makeFixture(); defer { cleanup(fx) }
+        XCTAssertEqual(VoiceMemosIntegration.deletedCount(dbPath: fx.dbPath), 1)
+        XCTAssertEqual(VoiceMemosIntegration.deletedCount(query: "memo", dbPath: fx.dbPath), 1)
+        XCTAssertEqual(VoiceMemosIntegration.deletedCount(query: "beta", dbPath: fx.dbPath), 0)
+        let afterDelta = Date(timeIntervalSinceReferenceDate: FixtureDate.delta + 1)
+        XCTAssertEqual(VoiceMemosIntegration.deletedCount(start: afterDelta, dbPath: fx.dbPath), 0)
+    }
+
+    func testFindStillResolvesDeletedRecording() throws {
+        let fx = try makeFixture(); defer { cleanup(fx) }
+        let rec = try XCTUnwrap(VoiceMemosIntegration.find(id: "DDD", dbPath: fx.dbPath))
+        XCTAssertTrue(rec.isDeleted)
+    }
+
+    func testFoldersCountOnlyLiveAndReportDeleted() throws {
+        let fx = try makeFixture(); defer { cleanup(fx) }
+        let result = try XCTUnwrap(VoiceMemosIntegration.folders(dbPath: fx.dbPath))
+        XCTAssertEqual(result.folders.map { $0.name }, ["Amelia"])
+        XCTAssertEqual(result.folders.first?.count, 2, "deleted Delta isn't counted in Amelia")
+        XCTAssertEqual(result.unfiled, 1)
+        XCTAssertEqual(result.deleted, 1)
     }
 
     // MARK: - find

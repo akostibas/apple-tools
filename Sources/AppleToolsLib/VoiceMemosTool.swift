@@ -12,7 +12,7 @@ import Foundation
 public struct VoiceMemosTool: ProbeTool {
     public let definition = ToolDefinition(
         name: "voicememos",
-        description: "Read Apple Voice Memos (read-only). Actions: 'folders' (every folder with its recording count, plus how many recordings are in no folder), 'list' (recent recordings, last 30 days by default), 'search' (filter all recordings by title/folder/date), 'export' (copy a recording's .m4a audio into the local output dir; returns its path), 'transcribe' (on-device transcript of a recording; writes a .txt to the output dir and returns its path plus a preview; cached per recording; macOS 26+).",
+        description: "Read Apple Voice Memos (read-only). Actions: 'folders' (every folder with its recording count, how many recordings are in no folder, and how many are in Recently Deleted), 'list' (recent recordings, last 30 days by default), 'search' (filter all recordings by title/folder/date); list/search skip Recently Deleted unless include_deleted, 'export' (copy a recording's .m4a audio into the local output dir; returns its path), 'transcribe' (on-device transcript of a recording; writes a .txt to the output dir and returns its path plus a preview; cached per recording; macOS 26+).",
         parameters: ParameterSchema(
             type_: "object",
             properties: [
@@ -29,6 +29,8 @@ public struct VoiceMemosTool: ProbeTool {
                     summary: "Max recordings to return", actions: ["list", "search"]),
                 "all": PropertySchema(type_: "boolean", description: "List the full history instead of just the last 30 days (for list, default false)",
                     summary: "List the full history, not just the last 30 days", actions: ["list"]),
+                "include_deleted": PropertySchema(type_: "boolean", description: "Also return recordings in Recently Deleted, each marked deleted with its deleted_at date (for list/search, default false)",
+                    summary: "Also return Recently Deleted recordings", actions: ["list", "search"]),
                 "id": PropertySchema(type_: "string", description: "Recording id from list/search results (for export/transcribe)",
                     summary: "Recording id from list/search results", actions: ["export", "transcribe"]),
                 "with_waveform": PropertySchema(type_: "boolean", description: "Also export the .waveform sidecar if present (for export, default false)",
@@ -49,7 +51,7 @@ public struct VoiceMemosTool: ProbeTool {
             ActionHelp(name: "folders", summary: "List folders with recording counts",
                 example: "apple-tools voicememos folders"),
             ActionHelp(name: "list", summary: "List recent recordings (last 30 days by default), newest first",
-                example: "apple-tools voicememos list [--all] [--folder <name>] [--limit <n>]"),
+                example: "apple-tools voicememos list [--all] [--folder <name>] [--limit <n>] [--include-deleted]"),
             ActionHelp(name: "search", summary: "Filter all recordings by title, folder, or date",
                 example: "apple-tools voicememos search [--query <text>] [--folder <name>] [--start <date>] ..."),
             ActionHelp(name: "export", summary: "Copy a recording's .m4a audio into the output dir",
@@ -96,6 +98,7 @@ public struct VoiceMemosTool: ProbeTool {
             let response: [String: Any] = [
                 "folders": result.folders.map { ["name": $0.name, "count": $0.count] as [String: Any] },
                 "unfiled_count": result.unfiled,
+                "recently_deleted_count": result.deleted,
             ]
             guard let data = try? JSONSerialization.data(withJSONObject: response, options: [.prettyPrinted, .sortedKeys]) else {
                 return ("failed to encode folders", true)
@@ -132,6 +135,7 @@ public struct VoiceMemosTool: ProbeTool {
         let folder = params?["folder"]?.value as? String
         let limit = params?["limit"]?.value as? Int
         let all = params?["all"]?.value as? Bool ?? false
+        let includeDeleted = params?["include_deleted"]?.value as? Bool ?? false
 
         var start: Date?
         var end: Date?
@@ -158,7 +162,8 @@ public struct VoiceMemosTool: ProbeTool {
         }
 
         guard let recordings = VoiceMemosIntegration.list(
-            query: query, folder: folder, start: start, end: end, limit: limit
+            query: query, folder: folder, start: start, end: end, limit: limit,
+            includeDeleted: includeDeleted
         ) else {
             return ("could not read the Voice Memos database (missing, unreadable, or unrecognized schema).", true)
         }
@@ -167,10 +172,18 @@ public struct VoiceMemosTool: ProbeTool {
             "count": recordings.count,
             "recordings": recordings.map(recordingMetadata),
         ]
+        var notes: [String] = []
         if windowApplied {
             response["window"] = "last_\(Self.defaultWindowDays)_days"
-            response["note"] = "Showing the last \(Self.defaultWindowDays) days. Use all=true (or a date range) to see the full history."
+            notes.append("Showing the last \(Self.defaultWindowDays) days. Use all=true (or a date range) to see the full history.")
         }
+        if !includeDeleted,
+           let hidden = VoiceMemosIntegration.deletedCount(query: query, folder: folder, start: start, end: end),
+           hidden > 0 {
+            response["hidden_deleted_count"] = hidden
+            notes.append("\(hidden) matching recording\(hidden == 1 ? " is" : "s are") in Recently Deleted and not shown. Use include_deleted=true to include them.")
+        }
+        if !notes.isEmpty { response["note"] = notes.joined(separator: " ") }
         return (jsonEncode(response), false)
     }
 
@@ -373,8 +386,11 @@ public struct VoiceMemosTool: ProbeTool {
             "duration_seconds": roundedDuration(rec.duration),
             "available": rec.available,
         ]
-        if let folder = rec.folder {
-            entry["folder"] = folder
+        // Explicit null so "no folder" isn't mistaken for "folder unknown".
+        entry["folder"] = rec.folder ?? NSNull()
+        if let deletedAt = rec.deletedAt {
+            entry["deleted"] = true
+            entry["deleted_at"] = DateFormatting.iso(deletedAt)
         }
         return entry
     }
