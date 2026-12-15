@@ -25,6 +25,8 @@ import SQLite3
 ///   - `ZPATH` is the bare `.m4a` filename, resolved against `Recordings/`.
 ///   - `ZFOLDER` FKs into `ZFOLDER.ZENCRYPTEDNAME` (also plaintext); NULL for
 ///     top-level recordings.
+///   - `ZEVICTIONDATE` is set when a recording is moved to Recently Deleted
+///     (confirmed: its non-NULL count matches the app's Recently Deleted count).
 ///
 /// If Apple reorganizes the schema in a future release, `validateSchema`
 /// returns false and callers degrade gracefully (empty/nil) rather than crash.
@@ -51,10 +53,13 @@ public enum VoiceMemosIntegration {
         public let audioPath: String     // absolute path to the audio file (may not exist)
         public let available: Bool       // audio file present locally (false = cloud-only/evicted)
         public let audioDigest: Data?    // ZAUDIODIGEST — per-recording audio hash (cache validator)
+        public let deletedAt: Date?      // ZEVICTIONDATE — nil unless in Recently Deleted
+
+        public var isDeleted: Bool { deletedAt != nil }
 
         public init(id: String, title: String, date: Date, duration: Double,
                     folder: String?, filename: String, audioPath: String, available: Bool,
-                    audioDigest: Data? = nil) {
+                    audioDigest: Data? = nil, deletedAt: Date? = nil) {
             self.id = id
             self.title = title
             self.date = date
@@ -64,6 +69,7 @@ public enum VoiceMemosIntegration {
             self.audioPath = audioPath
             self.available = available
             self.audioDigest = audioDigest
+            self.deletedAt = deletedAt
         }
 
         /// Lowercase hex of the audio digest — a stable content key that changes
@@ -122,61 +128,50 @@ public enum VoiceMemosIntegration {
 
     // MARK: - Query
 
-    /// List/search recordings, newest first. All filters are optional and AND
-    /// together. Returns nil only when the database can't be opened or the
-    /// schema doesn't match — an empty match set returns `[]`.
+    /// Search filters shared by `list` and `deletedCount`. All optional, ANDed.
     ///
     /// - query:  case-insensitive title match; AND-of-terms — every word in a
     ///           multi-word query must appear in the title, in any order (#47).
     /// - folder: exact folder name (case-insensitive).
     /// - start/end: filter on recording date.
-    /// - limit:  max rows (nil = unbounded).
+    private struct Filter {
+        var query: String?
+        var folder: String?
+        var start: Date?
+        var end: Date?
+
+        init(query: String? = nil, folder: String? = nil, start: Date? = nil, end: Date? = nil) {
+            self.query = query
+            self.folder = folder
+            self.start = start
+            self.end = end
+        }
+    }
+
+    /// Whether a query covers live recordings, Recently Deleted, or both.
+    private enum Scope {
+        case live, deleted, all
+    }
+
+    /// List/search recordings, newest first. Recently Deleted is excluded unless
+    /// `includeDeleted`. Returns nil only when the database can't be opened or
+    /// the schema doesn't match — an empty match set returns `[]`.
     public static func list(query: String? = nil,
                             folder: String? = nil,
                             start: Date? = nil,
                             end: Date? = nil,
                             limit: Int? = nil,
+                            includeDeleted: Bool = false,
                             dbPath: String? = nil) -> [Recording]? {
+        let filter = Filter(query: query, folder: folder, start: start, end: end)
         let path = dbPath ?? databasePath
         guard let db = openDB(path: path) else { return nil }
         defer { sqlite3_close(db) }
         guard validateSchema(db) else { return nil }
         let audioDirectory = audioDir(forDB: path)
 
-        var sql = """
-            SELECT r.ZUNIQUEID, r.ZENCRYPTEDTITLE, r.ZDATE, r.ZDURATION, r.ZPATH, f.ZENCRYPTEDNAME, r.ZAUDIODIGEST
-            FROM ZCLOUDRECORDING r
-            LEFT JOIN ZFOLDER f ON r.ZFOLDER = f.Z_PK
-            WHERE r.ZUNIQUEID IS NOT NULL AND r.ZPATH IS NOT NULL
-            """
-        var binds: [Bind] = []
-
-        if let start = start {
-            sql += "\n  AND r.ZDATE >= ?"
-            binds.append(.real(start.timeIntervalSinceReferenceDate))
-        }
-        if let end = end {
-            sql += "\n  AND r.ZDATE <= ?"
-            binds.append(.real(end.timeIntervalSinceReferenceDate))
-        }
-        if let query = query, !query.isEmpty {
-            // AND-of-terms: one LIKE per token, AND'd, so every word must appear
-            // in the title (in any order) — not only as one adjacent substring
-            // (issue #47). Strip only generic stopwords; if that empties the
-            // query (a bare "the"), fall back to the raw words so single-word
-            // behavior is unchanged. Mirrors NotesStoreSearch's title path.
-            var terms = QueryTerms.tokenize(query)
-            if terms.isEmpty { terms = QueryTerms.tokenize(query, stopwords: []) }
-            for term in terms {
-                sql += "\n  AND r.ZENCRYPTEDTITLE LIKE ? ESCAPE '\\'"
-                binds.append(.text("%\(SQLEscaping.escapeLIKE(term))%"))
-            }
-        }
-        if let folder = folder, !folder.isEmpty {
-            sql += "\n  AND f.ZENCRYPTEDNAME = ? COLLATE NOCASE"
-            binds.append(.text(folder))
-        }
-
+        var (sql, binds) = selectSQL(columns: recordingColumns, filter: filter,
+                                     scope: includeDeleted ? .all : .live)
         sql += "\n  ORDER BY r.ZDATE DESC"
         // `limit` originates as a validated Int, so inlining is injection-safe
         // and avoids the awkward typing of a bound LIMIT parameter.
@@ -189,34 +184,104 @@ public enum VoiceMemosIntegration {
             return nil
         }
         defer { sqlite3_finalize(stmt) }
-
         for (i, bind) in binds.enumerated() {
             bind.apply(to: stmt, at: Int32(i + 1))
         }
 
-        let fm = FileManager.default
         var results: [Recording] = []
         while sqlite3_step(stmt) == SQLITE_ROW {
-            guard let id = columnString(stmt, 0),
-                  let filename = columnString(stmt, 4) else { continue }
-            let title = columnString(stmt, 1).flatMap { $0.isEmpty ? nil : $0 } ?? "Recording"
-            let date = Date(timeIntervalSinceReferenceDate: sqlite3_column_double(stmt, 2))
-            let duration = sqlite3_column_double(stmt, 3)
-            let folderName = columnString(stmt, 5).flatMap { $0.isEmpty ? nil : $0 }
-            let digest = columnBlob(stmt, 6)
-            let audioPath = "\(audioDirectory)/\(filename)"
-            let available = fm.fileExists(atPath: audioPath)
-            results.append(Recording(id: id, title: title, date: date, duration: duration,
-                                     folder: folderName, filename: filename,
-                                     audioPath: audioPath, available: available,
-                                     audioDigest: digest))
+            if let rec = recording(from: stmt, audioDirectory: audioDirectory) { results.append(rec) }
         }
         return results
     }
 
-    /// Every folder with its recording count (empty folders included), plus the
-    /// count of recordings in no folder. Counts use `list`'s row filter so they agree.
-    public static func folders(dbPath: String? = nil) -> (folders: [(name: String, count: Int)], unfiled: Int)? {
+    /// How many Recently Deleted recordings match `filter` — what `list` hid.
+    public static func deletedCount(query: String? = nil,
+                                    folder: String? = nil,
+                                    start: Date? = nil,
+                                    end: Date? = nil,
+                                    dbPath: String? = nil) -> Int? {
+        let filter = Filter(query: query, folder: folder, start: start, end: end)
+        guard let db = openDB(path: dbPath ?? databasePath) else { return nil }
+        defer { sqlite3_close(db) }
+        guard validateSchema(db) else { return nil }
+
+        let (sql, binds) = selectSQL(columns: "count(*)", filter: filter, scope: .deleted)
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt = stmt else { return nil }
+        defer { sqlite3_finalize(stmt) }
+        for (i, bind) in binds.enumerated() {
+            bind.apply(to: stmt, at: Int32(i + 1))
+        }
+        guard sqlite3_step(stmt) == SQLITE_ROW else { return nil }
+        return Int(sqlite3_column_int64(stmt, 0))
+    }
+
+    private static let recordingColumns =
+        "r.ZUNIQUEID, r.ZENCRYPTEDTITLE, r.ZDATE, r.ZDURATION, r.ZPATH, f.ZENCRYPTEDNAME, r.ZAUDIODIGEST, r.ZEVICTIONDATE"
+
+    private static func selectSQL(columns: String, filter: Filter, scope: Scope) -> (String, [Bind]) {
+        var sql = """
+            SELECT \(columns)
+            FROM ZCLOUDRECORDING r
+            LEFT JOIN ZFOLDER f ON r.ZFOLDER = f.Z_PK
+            WHERE r.ZUNIQUEID IS NOT NULL AND r.ZPATH IS NOT NULL
+            """
+        var binds: [Bind] = []
+
+        switch scope {
+        case .live:    sql += "\n  AND r.ZEVICTIONDATE IS NULL"
+        case .deleted: sql += "\n  AND r.ZEVICTIONDATE IS NOT NULL"
+        case .all:     break
+        }
+        if let start = filter.start {
+            sql += "\n  AND r.ZDATE >= ?"
+            binds.append(.real(start.timeIntervalSinceReferenceDate))
+        }
+        if let end = filter.end {
+            sql += "\n  AND r.ZDATE <= ?"
+            binds.append(.real(end.timeIntervalSinceReferenceDate))
+        }
+        if let query = filter.query, !query.isEmpty {
+            // Strip only generic stopwords; if that empties the query (a bare
+            // "the"), fall back to the raw words. Mirrors NotesStoreSearch.
+            var terms = QueryTerms.tokenize(query)
+            if terms.isEmpty { terms = QueryTerms.tokenize(query, stopwords: []) }
+            for term in terms {
+                sql += "\n  AND r.ZENCRYPTEDTITLE LIKE ? ESCAPE '\\'"
+                binds.append(.text("%\(SQLEscaping.escapeLIKE(term))%"))
+            }
+        }
+        if let folder = filter.folder, !folder.isEmpty {
+            sql += "\n  AND f.ZENCRYPTEDNAME = ? COLLATE NOCASE"
+            binds.append(.text(folder))
+        }
+        return (sql, binds)
+    }
+
+    /// Decode a row selected with `recordingColumns`.
+    private static func recording(from stmt: OpaquePointer, audioDirectory: String) -> Recording? {
+        guard let id = columnString(stmt, 0),
+              let filename = columnString(stmt, 4) else { return nil }
+        let title = columnString(stmt, 1).flatMap { $0.isEmpty ? nil : $0 } ?? "Recording"
+        let date = Date(timeIntervalSinceReferenceDate: sqlite3_column_double(stmt, 2))
+        let duration = sqlite3_column_double(stmt, 3)
+        let folderName = columnString(stmt, 5).flatMap { $0.isEmpty ? nil : $0 }
+        let digest = columnBlob(stmt, 6)
+        let deletedAt = sqlite3_column_type(stmt, 7) == SQLITE_NULL
+            ? nil : Date(timeIntervalSinceReferenceDate: sqlite3_column_double(stmt, 7))
+        let audioPath = "\(audioDirectory)/\(filename)"
+        return Recording(id: id, title: title, date: date, duration: duration,
+                         folder: folderName, filename: filename,
+                         audioPath: audioPath,
+                         available: FileManager.default.fileExists(atPath: audioPath),
+                         audioDigest: digest, deletedAt: deletedAt)
+    }
+
+    /// Every folder with its live recording count (empty folders included), the
+    /// count of live recordings in no folder, and the Recently Deleted count.
+    /// Counts use `list`'s row filter so they agree, and match the app's sidebar.
+    public static func folders(dbPath: String? = nil) -> (folders: [(name: String, count: Int)], unfiled: Int, deleted: Int)? {
         let path = dbPath ?? databasePath
         guard let db = openDB(path: path) else { return nil }
         defer { sqlite3_close(db) }
@@ -227,11 +292,16 @@ public enum VoiceMemosIntegration {
             FROM ZFOLDER f
             LEFT JOIN ZCLOUDRECORDING r
               ON r.ZFOLDER = f.Z_PK AND r.ZUNIQUEID IS NOT NULL AND r.ZPATH IS NOT NULL
+                 AND r.ZEVICTIONDATE IS NULL
             WHERE f.ZENCRYPTEDNAME IS NOT NULL
             GROUP BY f.Z_PK
             UNION ALL
-            SELECT NULL, count(*) FROM ZCLOUDRECORDING
+            SELECT 0, count(*) FROM ZCLOUDRECORDING
             WHERE ZFOLDER IS NULL AND ZUNIQUEID IS NOT NULL AND ZPATH IS NOT NULL
+              AND ZEVICTIONDATE IS NULL
+            UNION ALL
+            SELECT 1, count(*) FROM ZCLOUDRECORDING
+            WHERE ZUNIQUEID IS NOT NULL AND ZPATH IS NOT NULL AND ZEVICTIONDATE IS NOT NULL
             """
         var stmt: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt = stmt else { return nil }
@@ -239,12 +309,21 @@ public enum VoiceMemosIntegration {
 
         var folders: [(name: String, count: Int)] = []
         var unfiled = 0
+        var deleted = 0
+        // The two trailing rows carry integer markers (0 = unfiled, 1 = deleted)
+        // in the name column; real folders carry text.
         while sqlite3_step(stmt) == SQLITE_ROW {
             let count = Int(sqlite3_column_int64(stmt, 1))
-            if let name = columnString(stmt, 0) { folders.append((name, count)) } else { unfiled = count }
+            if sqlite3_column_type(stmt, 0) == SQLITE_TEXT, let name = columnString(stmt, 0) {
+                folders.append((name, count))
+            } else if sqlite3_column_int(stmt, 0) == 1 {
+                deleted = count
+            } else {
+                unfiled = count
+            }
         }
         folders.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-        return (folders, unfiled)
+        return (folders, unfiled, deleted)
     }
 
     /// Fetch a single recording by its `ZUNIQUEID`. Returns nil if not found or
@@ -257,7 +336,7 @@ public enum VoiceMemosIntegration {
         let audioDirectory = audioDir(forDB: path)
 
         let sql = """
-            SELECT r.ZUNIQUEID, r.ZENCRYPTEDTITLE, r.ZDATE, r.ZDURATION, r.ZPATH, f.ZENCRYPTEDNAME, r.ZAUDIODIGEST
+            SELECT \(recordingColumns)
             FROM ZCLOUDRECORDING r
             LEFT JOIN ZFOLDER f ON r.ZFOLDER = f.Z_PK
             WHERE r.ZUNIQUEID = ?
@@ -270,23 +349,8 @@ public enum VoiceMemosIntegration {
         defer { sqlite3_finalize(stmt) }
 
         sqlite3_bind_text(stmt, 1, (id as NSString).utf8String, -1, SQLITE_TRANSIENT)
-
-        guard sqlite3_step(stmt) == SQLITE_ROW,
-              let rid = columnString(stmt, 0),
-              let filename = columnString(stmt, 4) else {
-            return nil
-        }
-        let title = columnString(stmt, 1).flatMap { $0.isEmpty ? nil : $0 } ?? "Recording"
-        let date = Date(timeIntervalSinceReferenceDate: sqlite3_column_double(stmt, 2))
-        let duration = sqlite3_column_double(stmt, 3)
-        let folderName = columnString(stmt, 5).flatMap { $0.isEmpty ? nil : $0 }
-        let digest = columnBlob(stmt, 6)
-        let audioPath = "\(audioDirectory)/\(filename)"
-        let available = FileManager.default.fileExists(atPath: audioPath)
-        return Recording(id: rid, title: title, date: date, duration: duration,
-                         folder: folderName, filename: filename,
-                         audioPath: audioPath, available: available,
-                         audioDigest: digest)
+        guard sqlite3_step(stmt) == SQLITE_ROW else { return nil }
+        return recording(from: stmt, audioDirectory: audioDirectory)
     }
 
     // MARK: - Date parsing (input)
@@ -349,7 +413,7 @@ public enum VoiceMemosIntegration {
     /// mismatch so callers can degrade gracefully.
     private static func validateSchema(_ db: OpaquePointer) -> Bool {
         let expectations: [(table: String, columns: Set<String>)] = [
-            ("ZCLOUDRECORDING", ["ZUNIQUEID", "ZENCRYPTEDTITLE", "ZDATE", "ZDURATION", "ZPATH", "ZFOLDER"]),
+            ("ZCLOUDRECORDING", ["ZUNIQUEID", "ZENCRYPTEDTITLE", "ZDATE", "ZDURATION", "ZPATH", "ZFOLDER", "ZEVICTIONDATE"]),
             ("ZFOLDER", ["Z_PK", "ZENCRYPTEDNAME"]),
         ]
         for (table, required) in expectations {
