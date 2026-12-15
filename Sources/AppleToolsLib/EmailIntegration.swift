@@ -469,10 +469,66 @@ public enum EmailIntegration {
 
     // MARK: - Draft
 
-    public static func createDraft(to: String, subject: String, body: String, cc: String?, attachments: [String] = []) throws {
+    public static func createDraft(
+        to: String, subject: String, body: String, cc: String?, attachments: [String] = [], sender: String? = nil
+    ) throws {
         // One recipient per address: a joined string shows as unparsed text in Mail.
         let ccList = splitAddresses(cc ?? "").map(extractEmailAddress)
-        try createOutgoingMessage(to: to, subject: subject, body: body, cc: ccList, attachments: attachments)
+        try createOutgoingMessage(to: to, subject: subject, body: body, cc: ccList, attachments: attachments, sender: sender)
+    }
+
+    // MARK: - Sender
+
+    /// One address Mail can send from, with the account it belongs to.
+    public struct SenderIdentity: Equatable {
+        public let address: String
+        public let fullName: String
+        public let account: String
+        public let enabled: Bool
+    }
+
+    /// Every address of every Mail account. Launches Mail if it isn't running, as drafting does.
+    public static func senderIdentities() throws -> [SenderIdentity] {
+        let script = """
+        set out to ""
+        tell application "Mail"
+            repeat with acct in every account
+                set acctName to name of acct
+                set fullName to full name of acct
+                set isOn to enabled of acct
+                set addrs to email addresses of acct
+                repeat with addr in addrs
+                    set out to out & (addr as text) & tab & fullName & tab & acctName & tab & (isOn as text) & linefeed
+                end repeat
+            end repeat
+        end tell
+        return out
+        """
+        let (out, err) = runAppleScript(script, [:], nil)
+        if let err = err { throw EmailError.scriptFailed("can't list Mail's accounts: \(err)") }
+        return parseSenderIdentities(out)
+    }
+
+    static func parseSenderIdentities(_ out: String) -> [SenderIdentity] {
+        out.split(whereSeparator: \.isNewline).compactMap { line in
+            let f = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
+            guard f.count == 4, !f[0].isEmpty else { return nil }
+            return SenderIdentity(address: f[0], fullName: f[1], account: f[2], enabled: f[3] == "true")
+        }
+    }
+
+    /// The `sender` value for a requested address (`Full Name <addr>`), or why it can't be used.
+    /// Never falls back to the default account: a wrong From is the failure this exists to prevent.
+    static func resolveSender(_ requested: String, among ids: [SenderIdentity]) -> Result<String, EmailError> {
+        let want = extractEmailAddress(requested)
+        guard let id = ids.first(where: { $0.address.caseInsensitiveCompare(want) == .orderedSame }) else {
+            let known = ids.filter(\.enabled).map(\.address).joined(separator: ", ")
+            return .failure(.scriptFailed("no Mail account sends as '\(want)'. Addresses Mail can send from: \(known.isEmpty ? "none" : known)"))
+        }
+        guard id.enabled else {
+            return .failure(.scriptFailed("'\(id.address)' belongs to the Mail account '\(id.account)', which is switched off in Mail"))
+        }
+        return .success(id.fullName.isEmpty ? id.address : "\(id.fullName) <\(id.address)>")
     }
 
     /// Create a draft via `make new outgoing message` — the reliable path that
@@ -484,12 +540,21 @@ public enum EmailIntegration {
     /// otherwise `content` is set to the plain `body`.
     static func createOutgoingMessage(
         to: String, subject: String, body: String, cc: [String], attachments: [String],
-        htmlBody: String? = nil
+        htmlBody: String? = nil, sender: String? = nil
     ) throws {
         var env: [String: String] = [
             "APPLE_TOOLS_EMAIL_TO": to,
             "APPLE_TOOLS_EMAIL_SUBJECT": subject,
         ]
+        // Mail saves the draft in the sender's account; without one it uses Mail's default account.
+        var senderClause = ""
+        if let sender = sender, !sender.isEmpty {
+            env["APPLE_TOOLS_EMAIL_SENDER"] = sender
+            senderClause = """
+            set theSender to do shell script "printenv APPLE_TOOLS_EMAIL_SENDER"
+            set sender of newMsg to theSender
+            """
+        }
 
         // Body: HTML (rich) or plain, routed through env either way. `html
         // content` at creation time is kept as rich text in the saved draft.
@@ -546,6 +611,7 @@ public enum EmailIntegration {
         tell application "Mail"
             log "PHASE: pre-commit"
             \(createClause)
+            \(senderClause)
             tell newMsg
                 make new to recipient at end of to recipients with properties {address:theTo}
                 \(ccClauses)
@@ -603,7 +669,7 @@ public enum EmailIntegration {
     /// this only works for messages currently in an inbox. Throws `.notFound`
     /// if no INBOX message matches.
     public static func createReply(
-        id: String, body: String, replyAll: Bool, cc: String?, attachments: [String] = []
+        id: String, body: String, replyAll: Bool, cc: String?, attachments: [String] = [], sender: String? = nil
     ) throws -> ReplyResult {
         let orig = try readMessageViaAppleScript(id: id)
 
@@ -646,7 +712,7 @@ public enum EmailIntegration {
 
         try createOutgoingMessage(
             to: toAddress, subject: replySubject, body: body,
-            cc: ccAddresses, attachments: attachments, htmlBody: htmlBody)
+            cc: ccAddresses, attachments: attachments, htmlBody: htmlBody, sender: sender)
 
         return ReplyResult(subject: replySubject, to: toAddress)
     }

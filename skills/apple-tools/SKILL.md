@@ -74,7 +74,8 @@ Allow/Deny dialog; off by default.)
   titles and checklists elsewhere in the note.
 - **contacts** — `search` (name/email/phone/group), `read` (by ID, incl. `accounts`), `create` (refuses duplicates; optional `--account`), `update` (set fields; add/remove one phone, email, URL, or address per call), `delete` (by ID; permanent, one contact per call).
 - **email** — `inbox`, `search`, `read`, `headers` (all or `--names`, no body), `fetch_attachment`, `mailboxes`, `move` (not Gmail), `draft` (does NOT
-  send; supports attachments by absolute path).
+  send; supports attachments by absolute path; `--sender <addr>` on draft and
+  reply sends from that Mail account and errors if Mail has no such address).
 - **imessage** — `list`, `read`, `search`, `send` (iMessage/SMS; supports
   attachments), `fetch_attachment`.
 - **photos** — `search`, `fetch` (export a photo locally → path), `import` (add image/video files to the library → ids).

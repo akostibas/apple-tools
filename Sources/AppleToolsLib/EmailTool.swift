@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 public struct EmailTool: ProbeTool {
     public let definition = ToolDefinition(
         name: "email",
-        description: "Access Apple Mail. Actions: 'inbox' (list recent messages from all inboxes; works with Mail closed, but then carries a 'warning' that the list is only as fresh as Mail's last run), 'search' (search across all mail by query/sender/recipient/date, optionally only messages with attachments; inbox and search return previews only, with 'attachment_count' on messages that have attachments — use 'read' for the full body), 'read' (get full message by ID), 'headers' (a message's headers by ID — all, or only those in 'names'; never downloads the body), 'fetch_attachment' (retrieve an attachment file from a message), 'draft' (create a NEW draft message, saved in Drafts — does NOT send; supports file attachments by absolute path; returns the draft's 'id'), 'reply' (draft a threaded reply to an existing message by ID — the original is quoted and the recipient/subject are filled in automatically; put ONLY your new reply text in 'body', does NOT send; returns the draft's 'id'), 'discard' (move a draft to Trash by the 'id' that draft/reply returned; only drafts are accepted, received or sent mail is refused; needs Mail running), 'mailboxes' (list each account's mailboxes with counts), 'move' (move a message by ID to a mailbox, in the same or another account; refused for Gmail accounts and for the Drafts mailbox; needs Mail running).",
+        description: "Access Apple Mail. Actions: 'inbox' (list recent messages from all inboxes; works with Mail closed, but then carries a 'warning' that the list is only as fresh as Mail's last run), 'search' (search across all mail by query/sender/recipient/date, optionally only messages with attachments; inbox and search return previews only, with 'attachment_count' on messages that have attachments — use 'read' for the full body), 'read' (get full message by ID), 'headers' (a message's headers by ID — all, or only those in 'names'; never downloads the body), 'fetch_attachment' (retrieve an attachment file from a message), 'draft' (create a NEW draft message, saved in Drafts — does NOT send; supports file attachments by absolute path; 'sender' picks which of Mail's addresses it is from, else Mail's default account; returns the draft's 'id'), 'reply' (draft a threaded reply to an existing message by ID — the original is quoted and the recipient/subject are filled in automatically; put ONLY your new reply text in 'body', does NOT send; returns the draft's 'id'), 'discard' (move a draft to Trash by the 'id' that draft/reply returned; only drafts are accepted, received or sent mail is refused; needs Mail running), 'mailboxes' (list each account's mailboxes with counts), 'move' (move a message by ID to a mailbox, in the same or another account; refused for Gmail accounts and for the Drafts mailbox; needs Mail running).",
         parameters: ParameterSchema(
             type_: "object",
             properties: [
@@ -54,6 +54,8 @@ public struct EmailTool: ProbeTool {
                     summary: "Drop messages you sent (default true)", actions: ["search"]),
                 "has_attachments": PropertySchema(type_: "boolean", description: "Only messages with at least one attachment; counts as a filter on its own. Results carry 'attachment_count' (for search)",
                     summary: "Only messages with attachments", actions: ["search"]),
+                "sender": PropertySchema(type_: "string", description: "Address to send from, e.g. 'me@work.com' (for draft and reply). Must be one of the addresses of an enabled Mail account; the draft is saved in that account. Anything else is an error, never a silent fallback. Default: Mail's default account",
+                    summary: "Send-from address; must be one of Mail's accounts", actions: ["draft", "reply"]),
                 "cc": PropertySchema(type_: "string", description: "CC email address (for draft; for reply, an EXTRA cc added on top of the reply's existing recipients)",
                     summary: "CC address (reply: extra cc on top of existing)", actions: ["draft", "reply"]),
                 "subject": PropertySchema(type_: "string", description: "Email subject (for draft; ignored for reply — the 'Re:' subject is taken from the original)",
@@ -82,9 +84,9 @@ public struct EmailTool: ProbeTool {
             ActionHelp(name: "headers", summary: "Get a message's headers by ID, without the body",
                 example: "apple-tools email headers --id <id> [--names Sender,X-Google-Calendar-Notification]", required: ["id"]),
             ActionHelp(name: "draft", summary: "Create a new draft — does not send",
-                example: "apple-tools email draft --to <addr> [--subject <t>] [--body <t>] [--cc <a>] [--attachments <p>]", required: ["to"]),
+                example: "apple-tools email draft --to <addr> [--sender <addr>] [--subject <t>] [--body <t>] [--cc <a>] [--attachments <p>]", required: ["to"]),
             ActionHelp(name: "reply", summary: "Draft a threaded reply to a message — does not send",
-                example: "apple-tools email reply --id <id> --body <text> [--reply_all] [--cc <a>] [--attachments <p>]", required: ["id", "body"]),
+                example: "apple-tools email reply --id <id> --body <text> [--sender <addr>] [--reply_all] [--cc <a>] [--attachments <p>]", required: ["id", "body"]),
             ActionHelp(name: "discard", summary: "Move a draft to Trash (drafts only; Mail must be running)",
                 example: "apple-tools email discard --id <id>", required: ["id"]),
             ActionHelp(name: "fetch_attachment", summary: "Retrieve an attachment file from a message",
@@ -145,7 +147,8 @@ public struct EmailTool: ProbeTool {
             let body = params?["body"]?.value as? String ?? ""
             let cc = params?["cc"]?.value as? String
             let attachments = (params?["attachments"]?.value as? [Any])?.compactMap { $0 as? String } ?? []
-            return draft(to: to, subject: subject, body: body, cc: cc, attachments: attachments)
+            return draft(to: to, subject: subject, body: body, cc: cc, attachments: attachments,
+                         sender: stringParam(params, "sender"))
         case "reply":
             guard let id = params?["id"]?.value as? String, !id.isEmpty else {
                 return ("missing required parameter: id", true)
@@ -156,7 +159,8 @@ public struct EmailTool: ProbeTool {
             let replyAll = (params?["reply_all"]?.value as? Bool) ?? false
             let cc = params?["cc"]?.value as? String
             let attachments = (params?["attachments"]?.value as? [Any])?.compactMap { $0 as? String } ?? []
-            return reply(id: id, body: body, replyAll: replyAll, cc: cc, attachments: attachments)
+            return reply(id: id, body: body, replyAll: replyAll, cc: cc, attachments: attachments,
+                         sender: stringParam(params, "sender"))
         case "discard":
             guard let id = params?["id"]?.value as? String, !id.isEmpty else {
                 return ("missing required parameter: id", true)
@@ -868,7 +872,7 @@ public struct EmailTool: ProbeTool {
 
     // MARK: - Draft
 
-    private func draft(to: String, subject: String, body: String, cc: String?, attachments: [String]) -> (String, Bool) {
+    private func draft(to: String, subject: String, body: String, cc: String?, attachments: [String], sender: String?) -> (String, Bool) {
         // Warn if the body contains markdown-style quote prefixes — these render
         // as literal ">" characters in the email, which is almost never intended.
         var warnings: [String] = []
@@ -880,9 +884,15 @@ public struct EmailTool: ProbeTool {
         let (resolved, attachErr) = resolveAttachments(attachments)
         if let attachErr = attachErr { return (attachErr, true) }
 
+        let fromValue: String?
+        switch resolveSender(sender) {
+        case .failure(let e): return (e.description, true)
+        case .success(let v): fromValue = v
+        }
+
         let since = MailDraftVerifier.snapshotMaxRowID()
         do {
-            try EmailIntegration.createDraft(to: to, subject: subject, body: body, cc: cc, attachments: resolved)
+            try EmailIntegration.createDraft(to: to, subject: subject, body: body, cc: cc, attachments: resolved, sender: fromValue)
         } catch let e as EmailIntegration.EmailError {
             return (e.description, true)
         } catch {
@@ -894,6 +904,7 @@ public struct EmailTool: ProbeTool {
             "to": to,
             "subject": subject,
         ]
+        if let f = fromValue { response["sender"] = f }
         addDraftID(to: to, subject: subject, since: since, into: &response)
         if let cc = cc, !cc.isEmpty {
             response["cc"] = cc
@@ -909,7 +920,7 @@ public struct EmailTool: ProbeTool {
 
     // MARK: - Reply
 
-    private func reply(id: String, body: String, replyAll: Bool, cc: String?, attachments: [String]) -> (String, Bool) {
+    private func reply(id: String, body: String, replyAll: Bool, cc: String?, attachments: [String], sender: String?) -> (String, Bool) {
         // Same '>' guard as draft — but for replies it also catches the common
         // failure mode where the caller pastes a hand-quoted copy of the
         // original into the body. Mail quotes the original for us.
@@ -922,11 +933,17 @@ public struct EmailTool: ProbeTool {
         let (resolved, attachErr) = resolveAttachments(attachments)
         if let attachErr = attachErr { return (attachErr, true) }
 
+        let fromValue: String?
+        switch resolveSender(sender) {
+        case .failure(let e): return (e.description, true)
+        case .success(let v): fromValue = v
+        }
+
         let since = MailDraftVerifier.snapshotMaxRowID()
         let result: EmailIntegration.ReplyResult
         do {
             result = try EmailIntegration.createReply(
-                id: id, body: body, replyAll: replyAll, cc: cc, attachments: resolved)
+                id: id, body: body, replyAll: replyAll, cc: cc, attachments: resolved, sender: fromValue)
         } catch EmailIntegration.EmailError.notFound {
             return ("message not found: \(id)", true)
         } catch let e as EmailIntegration.EmailError {
@@ -941,6 +958,7 @@ public struct EmailTool: ProbeTool {
         ]
         if !result.subject.isEmpty { response["subject"] = result.subject }
         if !result.to.isEmpty { response["to"] = result.to }
+        if let f = fromValue { response["sender"] = f }
         addDraftID(to: result.to, subject: result.subject, since: since, into: &response)
         if let cc = cc, !cc.isEmpty { response["cc_added"] = cc }
         if !resolved.isEmpty { response["attachments"] = resolved }
@@ -1080,6 +1098,22 @@ public struct EmailTool: ProbeTool {
     private static let maxAttachmentBytes: Int64 = 35 * 1_048_576
 
     // MARK: - Helpers
+
+    /// Nil when no sender was asked for; otherwise the checked `sender` value for Mail.
+    private func resolveSender(_ requested: String?) -> Result<String?, EmailIntegration.EmailError> {
+        guard let requested = requested else { return .success(nil) }
+        do {
+            return EmailIntegration.resolveSender(requested, among: try EmailIntegration.senderIdentities()).map { $0 }
+        } catch let e as EmailIntegration.EmailError {
+            return .failure(e)
+        } catch {
+            return .failure(.scriptFailed(error.localizedDescription))
+        }
+    }
+
+    private func stringParam(_ params: [String: AnyCodable]?, _ key: String) -> String? {
+        (params?[key]?.value as? String).flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }
+    }
 
     private func intParam(_ params: [String: AnyCodable]?, key: String) -> Int? {
         guard let val = params?[key]?.value else { return nil }

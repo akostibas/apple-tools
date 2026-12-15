@@ -27,6 +27,11 @@ Envelope Index; also used by the AppleScript fallback).
 - **draft** — create a new draft (`to`, `subject`, `body`, `cc`, `attachments`),
   saved in Drafts. Does not send. Returns the draft's `id`, which is only for
   `discard` — it is not a message id, so `read` won't take it.
+- **`sender`** (draft and reply) — the address to send from, e.g.
+  `--sender me@work.com`. It must be one of the addresses of an enabled Mail
+  account, and the draft is saved in that account. An address Mail doesn't have
+  is an error that lists the ones it does; the draft is never silently made from
+  the default account. Without `sender`, Mail's default account is used.
 - **reply** — draft a reply to a message by `id`. Builds a "Re:" subject,
   addresses the original sender (`reply_all` folds in the other recipients), and
   quotes the original in a real indented `<blockquote>`. Put **only** your new
@@ -77,6 +82,7 @@ apple-tools email read --id "<MESSAGE-ID>"
 apple-tools email headers --id "<MESSAGE-ID>" --names Sender,X-Google-Calendar-Notification
 apple-tools email reply --id "<MESSAGE-ID>" --body "Sounds great, thanks!"
 apple-tools email draft --to a@b.com --subject "Hi" --body "…" --attachments ~/f.pdf
+apple-tools email draft --to a@b.com --sender me@work.com --subject "Invoice" --body "…"
 apple-tools email discard --id "<ID-RETURNED-BY-DRAFT>"
 ```
 
@@ -145,4 +151,5 @@ What `make test` can't prove for this tool (see [Tests/README.md](../../Tests/RE
 - **Attachment fetch is only proven on a draft**, the test's own. Fetching from received mail, where Mail may not have downloaded the attachment yet, is not.
 - **Move is only proven within one account**, on the test's own trashed draft: Trash to Archive and back. It needs an account that isn't Gmail, has an Archive mailbox and an address no other account shares; without one the test skips. Moves between accounts are not proven.
 - **The reply test drafts a reply to one of your real messages**, since a reply needs one: an inbox message you sent yourself, otherwise one from a no-reply address, otherwise it skips. The original is only read. The draft quotes it, is never sent, and is discarded; if the discard fails the test fails and names the draft.
+- **The sender test drafts from up to two accounts**, the first address of each enabled account, and checks Mail kept that sender and filed the draft in that account.
 - **Each test leaves its draft in Trash** and takes about a minute, because a fresh draft can't be discarded quickly. The drafts are labeled `apple-tools live test` in the subject, except the reply, whose subject is `Re:` plus the original's and which carries the label in its body. The reply lands in the Trash of whichever account Mail drafts from, which may not be the account the original is in.
