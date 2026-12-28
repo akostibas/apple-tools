@@ -298,6 +298,78 @@ final class DocumentsToolTests: XCTestCase {
         XCTAssertTrue(result.contains("path escapes root 'samlexi'"), result)
     }
 
+    // MARK: - Links
+
+    /// A root holding links that stay inside it, reach another root, and lead out.
+    private func makeLinkedTool() -> DocumentsTool {
+        let fm = FileManager.default
+        let base = NSTemporaryDirectory() + "apple_tools_links_\(UUID().uuidString)"
+        addTeardownBlock { try? fm.removeItem(atPath: base) }
+        for dir in ["/root/inner", "/other", "/outside"] {
+            try! fm.createDirectory(atPath: base + dir, withIntermediateDirectories: true)
+        }
+        for file in ["/root/inner/note.txt", "/other/shared.txt", "/outside/secret.txt"] {
+            fm.createFile(atPath: base + file, contents: Data("text".utf8))
+        }
+        for (link, target) in [
+            ("/root/inside-link", base + "/root/inner"),
+            ("/root/other-link", base + "/other"),
+            ("/root/out-dir", base + "/outside"),
+            ("/root/out-file.txt", base + "/outside/secret.txt"),
+            ("/root/out-relative", "../outside"),
+            ("/root/chain", "out-dir"),
+            ("/root/dangling", base + "/outside/not-there.txt"),
+            ("/root-link", base + "/root"),
+        ] {
+            try! fm.createSymbolicLink(atPath: base + link, withDestinationPath: target)
+        }
+        return DocumentsTool(host: .test(), roots: [
+            DocumentRoot(name: "root", path: base + "/root"),
+            DocumentRoot(name: "other", path: base + "/other"),
+            DocumentRoot(name: "linked", path: base + "/root-link"),
+        ])
+    }
+
+    private func call(_ tool: DocumentsTool, _ action: String, _ path: String) -> (result: String, isError: Bool) {
+        tool.handle(params: ["action": AnyCodable(action), "path": AnyCodable(path)])
+    }
+
+    func testLinksLeadingOutOfTheRootsAreRefused() {
+        let linked = makeLinkedTool()
+        for (action, path) in [
+            ("list", "root/out-dir"), ("list", "root/out-relative"), ("list", "root/chain"),
+            ("info", "root/out-file.txt"), ("fetch", "root/out-file.txt"),
+            ("fetch", "root/out-dir/secret.txt"), ("fetch", "root/chain/secret.txt"),
+            ("info", "root/out-dir/not-there.txt"), ("fetch", "linked/out-file.txt"),
+        ] {
+            let (result, isError) = call(linked, action, path)
+            XCTAssertTrue(isError, "\(action) \(path) got through: \(result)")
+            XCTAssertTrue(result.contains("through a link"), "\(action) \(path): \(result)")
+        }
+    }
+
+    func testLinksThatStayInsideTheRootsStillWork() {
+        let linked = makeLinkedTool()
+        for (action, path) in [
+            ("list", "root/inside-link"), ("info", "root/inside-link/note.txt"),
+            ("fetch", "root/inside-link/note.txt"), ("info", "root/other-link/shared.txt"),
+            // The root itself may be a link.
+            ("list", "linked"), ("info", "linked/inner/note.txt"), ("fetch", "linked/inner/note.txt"),
+        ] {
+            let (result, isError) = call(linked, action, path)
+            XCTAssertFalse(isError, "\(action) \(path): \(result)")
+        }
+    }
+
+    func testMissingFilesAreStillReportedAsMissing() {
+        let linked = makeLinkedTool()
+        for path in ["root/nope.txt", "root/no/such/folder.txt", "linked/nope.txt", "root/dangling"] {
+            let (result, isError) = call(linked, "info", path)
+            XCTAssertTrue(isError)
+            XCTAssertTrue(result.contains("not found"), "\(path): \(result)")
+        }
+    }
+
     // Search-hit mapping: absolute paths map back to namespaced tool paths
     // via the longest matching root; unrelated paths map to nil.
     func testToolPathMapping() {

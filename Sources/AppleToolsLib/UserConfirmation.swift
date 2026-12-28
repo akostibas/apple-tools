@@ -14,10 +14,11 @@ public enum UserConfirmation {
         return (result.stdout, result.outcome == .success)
     }
 
-    /// Show a dialog with Allow/Deny buttons. Returns true if the user clicks
-    /// Allow. Times out after `timeout` seconds (default 30), counting as
-    /// denial. Whether to call this at all is the host's policy — see
-    /// `Confirmer` / `AppleScriptConfirmer` / `AllowAllConfirmer`.
+    /// Show a dialog with Allow/Deny buttons. Returns true only if the user
+    /// clicks Allow: there is no default button, so Return pressed while typing
+    /// can't approve it, and Escape denies. Times out after `timeout` seconds
+    /// (default 30), counting as denial. Whether to call this at all is the
+    /// host's policy — see `Confirmer` / `AppleScriptConfirmer` / `AllowAllConfirmer`.
     public static func presentDialog(title: String, message: String, timeout: Int = 30) -> Bool {
         // Payload (title + message) flows through env, not the script source.
         // `do shell script "printenv X"` returns the value as UTF-8 (var name
@@ -30,7 +31,7 @@ public enum UserConfirmation {
         set theMessage to do shell script "printenv APPLE_TOOLS_CONFIRM_MESSAGE"
         set theTitle to do shell script "printenv APPLE_TOOLS_CONFIRM_TITLE"
         display dialog theMessage \
-            buttons {"Deny", "Allow"} default button "Allow" \
+            buttons {"Deny", "Allow"} cancel button "Deny" \
             with title theTitle \
             with icon caution \
             giving up after \(timeout)

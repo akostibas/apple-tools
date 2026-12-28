@@ -66,6 +66,11 @@ apple-tools --root "samlexi=$HOME/Library/Mobile Documents/com~apple~CloudDocs/s
   `-onlyin` for each root, and `list`/`info`/`fetch` reject any resolved path
   that isn't a root or strictly inside one (`path escapes root '<name>'`). A
   sibling like `~/Documents Backup` is invisible unless added as its own root.
+- **Links that lead out of the roots aren't followed.** A symlink inside a root
+  works only if it ends up inside one of the configured roots; otherwise it's
+  still listed, but opening it fails with `path escapes root '<name>' through a
+  link`. To reach such a folder, add it as its own root. A root may itself be a
+  symlink.
 - **`search` is only as good as the Spotlight index.** It is a thin wrapper over
   `mdfind`; files on unindexed volumes, in excluded locations, or created too
   recently to be indexed won't appear, and results reflect Spotlight's matching
@@ -74,11 +79,6 @@ apple-tools --root "samlexi=$HOME/Library/Mobile Documents/com~apple~CloudDocs/s
 - **Hard page cap of 50.** `limit` is clamped with `min(limit, 50)` for both
   `search` and `list`, so large directories or broad searches must be walked in
   pages via `offset` — you can never pull more than 50 entries in one call.
-- **The escape guard is lexical, so symlinks can point outside the scope.**
-  The jail checks the *standardized path string* prefix; it does not
-  resolve symlink targets. A symlink whose name lives under a root passes
-  the guard, and `FileManager` follows it — so a link inside a root pointing
-  elsewhere can list/read/fetch content that physically lives outside the tree.
 
 ## Testing gaps
 
