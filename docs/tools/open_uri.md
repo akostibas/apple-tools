@@ -5,9 +5,10 @@ web `https://` URL, a `mailto:`, a `tel:`, or an app deep link
 (e.g. `shortcuts://run-shortcut?name=…`).
 
 **Access:** action
-**Permissions:** none (no TCC prompt). Every open is gated by a confirmation
-dialog — the tool calls `host.confirmer.confirm(…)` before handing off, and a
-denial returns an error without opening anything.
+**Permissions:** none (no TCC prompt). Every open is gated by the host's
+confirmer, and a denial returns an error without opening anything. A host that
+shows the dialog (Shannon's Mac app) needs a click on Allow: Return does nothing
+and Escape denies. The CLI doesn't ask.
 
 ## Actions
 
@@ -40,10 +41,11 @@ apple-tools open_uri --uri "tel:+15551234567"
   user before opening; if they decline, the call returns
   `"User denied the request to open: …"`. This makes it unsuitable for silent /
   unattended automation.
-- **No scheme allow-list, but strict URI parsing.** Any scheme the OS can handle
-  is accepted (web, `mailto:`, `tel:`, app deep links, etc.) — there's no
-  restriction to "safe" schemes. But the string must parse via `URL(string:)`;
-  empty or malformed URIs fail with `invalid URI: …`.
+- **Files, network drives and `shannon:` links are refused**, without asking:
+  `file:`, `smb:`, `afp:`, `nfs:`, `ftp:` and similar. Opening one can run a
+  program, hand over a login, or change how Shannon is set up. Every other scheme
+  macOS can handle is accepted, but the string must have a scheme and parse via
+  `URL(string:)`; otherwise it fails with `invalid URI…`.
 - **Opens exactly one URI, no batching or options.** The only parameter is
   `uri`; there's no way to open multiple links at once or to pass activation
   options (e.g. open in background, hide the window).
@@ -52,4 +54,4 @@ apple-tools open_uri --uri "tel:+15551234567"
 
 What `make test` can't prove for this tool (see [Tests/README.md](../../Tests/README.md)).
 
-- **Attended only.** Opening a URI puts something in front of the user, so its test runs only with `make test-attended`. It opens a temporary folder in Finder; web, `mailto:` and deep-link schemes are not exercised.
+- **Attended only.** Opening a URI puts something in front of the user, so its test runs only with `make test-attended`. It opens System Settings; web and `mailto:` links are not exercised.

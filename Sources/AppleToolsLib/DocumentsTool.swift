@@ -106,7 +106,31 @@ public struct DocumentsTool: ProbeTool {
         guard resolved == root.path || resolved.hasPrefix(root.path + "/") else {
             return .failure(PathError(message: "path escapes root '\(root.name)': \(toolPath)"))
         }
+        // The check above is on the text of the path. A link inside a root can
+        // still lead out of it, so check again where the path really ends up.
+        let real = Self.followingLinks(resolved)
+        let reachable = roots.map { Self.followingLinks($0.path) }
+        guard reachable.contains(where: { real == $0 || real.hasPrefix($0 + "/") }) else {
+            return .failure(PathError(message: "path escapes root '\(root.name)' through a link: \(toolPath)"))
+        }
         return .success((root, resolved))
+    }
+
+    /// `path` with every symlink followed. `realpath` needs the whole path to
+    /// exist, so any missing end of it is put back as written.
+    static func followingLinks(_ path: String) -> String {
+        var existing = path
+        var missing: [String] = []
+        while true {
+            if let real = realpath(existing, nil) {
+                defer { free(real) }
+                return missing.reversed().reduce(String(cString: real)) { ($0 as NSString).appendingPathComponent($1) }
+            }
+            let parent = (existing as NSString).deletingLastPathComponent
+            guard !parent.isEmpty, parent != existing else { return path }
+            missing.append((existing as NSString).lastPathComponent)
+            existing = parent
+        }
     }
 
     /// Maps an absolute path (e.g. an mdfind hit) back to its namespaced tool

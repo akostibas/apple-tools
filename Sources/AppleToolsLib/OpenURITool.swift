@@ -4,7 +4,7 @@ import Foundation
 public struct OpenURITool: ProbeTool {
     public let definition = ToolDefinition(
         name: "open_uri",
-        description: "Open a URI on the Mac. Prompts the user for confirmation before opening. Supports web URLs, mailto:, tel:, app deep links, and other URI schemes.",
+        description: "Open a URI on the Mac. Prompts the user for confirmation before opening. Supports web URLs, mailto:, tel:, app deep links, and other URI schemes. Files, network drives and shannon: links are refused.",
         parameters: ParameterSchema(
             type_: "object",
             properties: [
@@ -15,6 +15,12 @@ public struct OpenURITool: ProbeTool {
     )
 
     public let accessPolicy: ToolAccessPolicy = .whole(.readWrite)
+
+    /// Refused without asking. Opening a file can run it, connecting to a
+    /// network drive can hand over a login, and shannon: links set up Shannon.
+    static let refusedSchemes: Set<String> = [
+        "file", "smb", "cifs", "afp", "nfs", "ftp", "ftps", "sftp", "dav", "davs", "webdav", "webdavs", "shannon",
+    ]
 
     public let host: ToolHost
 
@@ -29,6 +35,12 @@ public struct OpenURITool: ProbeTool {
 
         guard let url = URL(string: uriString) else {
             return ("invalid URI: \(uriString)", true)
+        }
+        guard let scheme = url.scheme?.lowercased(), !scheme.isEmpty else {
+            return ("invalid URI (it needs a scheme, such as https:): \(uriString)", true)
+        }
+        if Self.refusedSchemes.contains(scheme) {
+            return ("\(scheme): links can't be opened with this tool: \(uriString)", true)
         }
 
         guard host.confirmer.confirm(
