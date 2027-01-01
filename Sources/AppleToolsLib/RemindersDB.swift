@@ -274,7 +274,7 @@ enum RemindersDB {
         let storesDir = "\(home)/Library/Group Containers/group.com.apple.reminders/Container_v1/Stores"
         let fm = FileManager.default
 
-        guard let entries = try? fm.contentsOfDirectory(atPath: storesDir) else { return nil }
+        guard Permissions.allowsReading(storesDir), let entries = try? fm.contentsOfDirectory(atPath: storesDir) else { return nil }
 
         let dbFiles = entries
             .filter { $0.hasPrefix("Data-") && $0.hasSuffix(".sqlite") }

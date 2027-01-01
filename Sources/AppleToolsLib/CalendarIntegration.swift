@@ -48,7 +48,9 @@ public enum CalendarIntegration {
     // MARK: - Access
 
     /// Synchronously request full calendar access. Returns true if granted.
-    public static func requestAccess() -> Bool {
+    public static func requestAccess() -> Bool { Permissions.allows(.calendar) && askForAccess() }
+
+    static func askForAccess() -> Bool {
         let semaphore = DispatchSemaphore(value: 0)
         var granted = false
 

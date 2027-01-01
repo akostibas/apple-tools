@@ -24,6 +24,9 @@ import Foundation
 /// no phase was observed.
 public enum AppleScriptRunner {
 
+    /// Test seam: lets a test prove no script runs without any chance of running one.
+    static var osascript = URL(fileURLWithPath: "/usr/bin/osascript")
+
     /// Process-wide SIGPIPE suppression, applied exactly once.
     ///
     /// Writing the script source into osascript's stdin is a raw `write(2)`.
@@ -179,7 +182,7 @@ public enum AppleScriptRunner {
         Log.debug("applescript: tool=\(tool) starting deadline=\(deadline)s")
 
         let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+        proc.executableURL = osascript
         proc.arguments = ["-"] // read script from stdin
         if !environment.isEmpty {
             // Inherit the current process environment, overlay caller-supplied

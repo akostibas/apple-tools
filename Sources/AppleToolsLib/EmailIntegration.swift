@@ -78,7 +78,7 @@ public enum EmailIntegration {
     /// Testable core of `mailRoot`. `base` is the directory holding the `V<n>`
     /// version directories.
     static func mailRoot(under base: String) -> String {
-        let entries = (try? FileManager.default.contentsOfDirectory(atPath: base)) ?? []
+        let entries = Permissions.allowsReading(base) ? (try? FileManager.default.contentsOfDirectory(atPath: base)) ?? [] : []
         let latest = entries.compactMap { name -> (Int, String)? in
             guard name.hasPrefix("V"), let n = Int(name.dropFirst()) else { return nil }
             return (n, name)
@@ -770,6 +770,7 @@ public enum EmailIntegration {
     public static var runAppleScript: (_ source: String, _ environment: [String: String], _ verifyHook: (() -> AppleScriptRunner.VerifyResult)?) -> (String, String?) = defaultRunAppleScript
 
     public static func defaultRunAppleScript(_ source: String, _ environment: [String: String], _ verifyHook: (() -> AppleScriptRunner.VerifyResult)?) -> (String, String?) {
+        if let refusal = Permissions.controlError(.controlMail) { return ("", refusal) }
         return AppleScriptRunner.runLegacy(source: source, tool: "email", environment: environment, onOutcomeUnknown: verifyHook)
     }
 

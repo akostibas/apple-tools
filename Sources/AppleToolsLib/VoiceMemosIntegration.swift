@@ -113,7 +113,7 @@ public enum VoiceMemosIntegration {
     /// schema. No TCC prompt: the store lives under the user's own `~/Library`.
     public static func preflight(dbPath: String? = nil) -> (ok: Bool, message: String) {
         let path = dbPath ?? databasePath
-        guard FileManager.default.isReadableFile(atPath: path) else {
+        guard Permissions.allowsReading(path), FileManager.default.isReadableFile(atPath: path) else {
             return (false, "Voice Memos database not found (is Voice Memos set up?): \(path)")
         }
         guard let db = openDB(path: path) else {
@@ -400,6 +400,7 @@ public enum VoiceMemosIntegration {
     }
 
     private static func openDB(path: String) -> OpaquePointer? {
+        guard Permissions.allowsReading(path) else { return nil }
         var db: OpaquePointer?
         let flags = SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX
         guard sqlite3_open_v2(path, &db, flags, nil) == SQLITE_OK, let db = db else {

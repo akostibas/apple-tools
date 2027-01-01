@@ -51,7 +51,7 @@ public enum MediaIntegration {
     /// prefix rather than hard-coding the version. Nil if Books was never set up.
     public static var booksDBPath: String? {
         let dir = "\(home)/Library/Containers/com.apple.iBooksX/Data/Documents/BKLibrary"
-        guard let entries = try? FileManager.default.contentsOfDirectory(atPath: dir) else { return nil }
+        guard Permissions.allowsReading(dir), let entries = try? FileManager.default.contentsOfDirectory(atPath: dir) else { return nil }
         guard let name = entries.first(where: { $0.hasPrefix("BKLibrary-") && $0.hasSuffix(".sqlite") }) else { return nil }
         return "\(dir)/\(name)"
     }
@@ -62,7 +62,7 @@ public enum MediaIntegration {
     /// optional — its absence just yields fewer items.
     public static func preflight(podcastsDBPath: String? = nil) -> (ok: Bool, message: String) {
         let path = podcastsDBPath ?? Self.podcastsDBPath
-        guard FileManager.default.isReadableFile(atPath: path) else {
+        guard Permissions.allowsReading(path), FileManager.default.isReadableFile(atPath: path) else {
             return (false, "Podcasts database not found (is the Podcasts app set up?): \(path)")
         }
         guard let db = openDB(path: path) else {
@@ -77,7 +77,7 @@ public enum MediaIntegration {
     /// while returning no podcasts at all.
     public static func degradations(podcastsDBPath: String? = nil) -> [String] {
         let path = podcastsDBPath ?? Self.podcastsDBPath
-        guard FileManager.default.isReadableFile(atPath: path), let db = openDB(path: path) else {
+        guard Permissions.allowsReading(path), FileManager.default.isReadableFile(atPath: path), let db = openDB(path: path) else {
             return []  // absence is reported by preflight, not here
         }
         defer { sqlite3_close(db) }
@@ -237,6 +237,7 @@ public enum MediaIntegration {
     // MARK: - SQLite internals
 
     private static func openDB(path: String) -> OpaquePointer? {
+        guard Permissions.allowsReading(path) else { return nil }
         var db: OpaquePointer?
         let flags = SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX
         guard sqlite3_open_v2(path, &db, flags, nil) == SQLITE_OK, let db = db else {

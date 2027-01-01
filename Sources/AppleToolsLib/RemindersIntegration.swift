@@ -56,7 +56,9 @@ public enum RemindersIntegration {
 
     // MARK: - Access
 
-    public static func requestAccess() -> Bool {
+    public static func requestAccess() -> Bool { Permissions.allows(.reminders) && askForAccess() }
+
+    static func askForAccess() -> Bool {
         let semaphore = DispatchSemaphore(value: 0)
         var granted = false
 
@@ -295,6 +297,7 @@ public enum RemindersIntegration {
         set rid to do shell script "printenv REMINDER_ID"
         tell application "Reminders" to set flagged of reminder id ("x-apple-reminder://" & rid) to \(flagged)
         """
+        if let refusal = Permissions.controlError(.controlReminders) { throw RemindersError.saveFailed("couldn't set flag: \(refusal)") }
         let (_, err) = AppleScriptRunner.runLegacy(source: source, tool: "reminders", environment: ["REMINDER_ID": id])
         if let err = err { throw RemindersError.saveFailed("couldn't set flag: \(err)") }
     }

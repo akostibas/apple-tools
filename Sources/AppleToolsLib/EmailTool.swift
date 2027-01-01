@@ -1085,7 +1085,7 @@ public struct EmailTool: ProbeTool {
             }
             let expanded = (trimmed as NSString).expandingTildeInPath
             var isDir: ObjCBool = false
-            let exists = fm.fileExists(atPath: expanded, isDirectory: &isDir)
+            let exists = Permissions.allowsReading(expanded) && fm.fileExists(atPath: expanded, isDirectory: &isDir)
             if !exists {
                 return ([], "attachment not found or unreadable: \(expanded) (if the file is in a protected folder, grant this tool Full Disk Access in System Settings)")
             }

@@ -652,6 +652,7 @@ public enum IMessageIntegration {
     // MARK: - chat.db query
 
     public static func queryChatDB(_ sql: String) -> ([[String]], String?) {
+        guard Permissions.allowsReading(chatDBPath) else { return ([], "Messages can't be read without Full Disk Access") }
         var db: OpaquePointer?
         let flags = SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX
         let rc = sqlite3_open_v2(chatDBPath, &db, flags, nil)

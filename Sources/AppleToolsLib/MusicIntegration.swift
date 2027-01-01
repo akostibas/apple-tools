@@ -1103,6 +1103,7 @@ public enum MusicIntegration {
     public static var runAppleScript: (_ source: String, _ environment: [String: String], _ verifyHook: (() -> AppleScriptRunner.VerifyResult)?) -> (String, String?) = defaultRunAppleScript
 
     public static func defaultRunAppleScript(_ source: String, _ environment: [String: String], _ verifyHook: (() -> AppleScriptRunner.VerifyResult)?) -> (String, String?) {
+        if let refusal = Permissions.controlError(.controlMusic) { return ("", refusal) }
         return AppleScriptRunner.runLegacy(source: source, tool: "music", environment: environment, onOutcomeUnknown: verifyHook)
     }
 }

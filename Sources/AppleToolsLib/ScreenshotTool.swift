@@ -21,6 +21,7 @@ public struct ScreenshotTool: ProbeTool {
     }
 
     public func handle(params: [String: AnyCodable]?) -> (result: String, isError: Bool) {
+        guard Permissions.allows(.screenRecording) else { return ("not allowed to capture the screen yet", true) }
         // Ask the user for permission before capturing.
         guard requestConfirmation() else {
             return ("User denied the screenshot request.", true)

@@ -48,6 +48,7 @@ public enum MailDraftVerifier {
     /// Returns 0 on any failure — callers should treat that as a permissive
     /// cursor (the subject+recipient match still filters out unrelated rows).
     public static func snapshotMaxRowID() -> Int64 {
+        guard Permissions.allowsReading(databasePath) else { return 0 }
         var db: OpaquePointer?
         let uri = "file://\(databasePath.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? databasePath)?mode=ro"
         guard sqlite3_open_v2(uri, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, nil) == SQLITE_OK,
@@ -129,6 +130,7 @@ public enum MailDraftVerifier {
     /// URL contains `/Drafts` (matches `imap://...[Gmail]/Drafts`, `local://Local/Drafts`,
     /// `imap://.../Drafts`, etc.). Returns the newest matching row id, or nil.
     static func findMatchingDraft(recipient: String, subject: String, sinceROWID: Int64) -> Int64? {
+        guard Permissions.allowsReading(databasePath) else { return nil }
         var db: OpaquePointer?
         let uri = "file://\(databasePath.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? databasePath)?mode=ro"
         guard sqlite3_open_v2(uri, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, nil) == SQLITE_OK,

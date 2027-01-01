@@ -474,7 +474,7 @@ public struct PhotosTool: ProbeTool {
         for raw in paths {
             let path = (raw.trimmingCharacters(in: .whitespaces) as NSString).expandingTildeInPath
             var isDir: ObjCBool = false
-            guard FileManager.default.fileExists(atPath: path, isDirectory: &isDir), !isDir.boolValue else {
+            guard Permissions.allowsReading(path), FileManager.default.fileExists(atPath: path, isDirectory: &isDir), !isDir.boolValue else {
                 failed.append(["path": raw, "error": "file not found"])
                 continue
             }

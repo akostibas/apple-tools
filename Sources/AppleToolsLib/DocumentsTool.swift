@@ -149,6 +149,7 @@ public struct DocumentsTool: ProbeTool {
         guard let action = params?["action"]?.value as? String else {
             return ("missing required parameter: action", true)
         }
+        guard Permissions.allows(.files) else { return ("not allowed to read this Mac's document folders yet", true) }
 
         switch action {
         case "search":

@@ -60,6 +60,7 @@ public enum NotesChecklistStore {
     // MARK: - SQLite
 
     private static func noteDataBlob(forTitle title: String) -> Data? {
+        guard Permissions.allowsReading(storePath) else { return nil }
         var db: OpaquePointer?
         guard sqlite3_open_v2(storePath, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
             sqlite3_close(db); return nil
@@ -106,7 +107,8 @@ public enum NotesChecklistStore {
             pk = n
         }
         var db: OpaquePointer?
-        guard sqlite3_open_v2(storePath, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK, let db = db else {
+        guard Permissions.allowsReading(storePath),
+              sqlite3_open_v2(storePath, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK, let db = db else {
             sqlite3_close(db)
             throw NotesIntegration.NotesError.appendRefused(
                 "can't check the note for attachments: the Notes store is not readable at \(storePath) — grant Full Disk Access in System Settings → Privacy & Security")

@@ -483,6 +483,7 @@ enum EmailSearch {
 
     private static func openReadOnly(_ dbPath: String) throws -> OpaquePointer {
         let fm = FileManager.default
+        guard Permissions.allowsReading(dbPath) else { throw SearchError.dbUnreadable(dbPath) }
         guard fm.fileExists(atPath: dbPath) else { throw SearchError.dbMissing(dbPath) }
         guard fm.isReadableFile(atPath: dbPath) else { throw SearchError.dbUnreadable(dbPath) }
         var db: OpaquePointer?
@@ -565,6 +566,7 @@ enum EmailSearch {
     /// Mailbox URLs carry an account UUID; name and address live in the system
     /// Accounts store. Mail child rows are often blank, so fall back to the parent.
     static func loadAccounts(path: String) -> [String: Account] {
+        guard Permissions.allowsReading(path) else { return [:] }
         var db: OpaquePointer?
         let uri = "file://\(path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? path)?mode=ro"
         guard sqlite3_open_v2(uri, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, nil) == SQLITE_OK, let db = db else {

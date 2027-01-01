@@ -75,7 +75,7 @@ public enum NotesStoreSearch {
     /// Shared store read. No terms means no title filter, i.e. match everything.
     private static func scan(terms: [String], folder: String?, fullText: Bool) throws -> [Hit] {
         let storePath = NotesChecklistStore.storePath
-        guard FileManager.default.isReadableFile(atPath: storePath) else {
+        guard Permissions.allowsReading(storePath), FileManager.default.isReadableFile(atPath: storePath) else {
             throw NotesIntegration.NotesError.storeUnreadable(
                 "the Notes store is not readable at \(storePath) — grant Full Disk Access in System Settings → Privacy & Security")
         }

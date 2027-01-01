@@ -489,6 +489,7 @@ public enum IMessageSender {
     static var runAppleScript: (_ source: String, _ environment: [String: String], _ verifyHook: (() -> AppleScriptRunner.VerifyResult)?) -> (String, String?) = defaultRunAppleScript
 
     static func defaultRunAppleScript(_ source: String, _ environment: [String: String], _ verifyHook: (() -> AppleScriptRunner.VerifyResult)?) -> (String, String?) {
+        if let refusal = Permissions.controlError(.controlMessages) { return ("", refusal) }
         return AppleScriptRunner.runLegacy(source: source, tool: "imessage", environment: environment, onOutcomeUnknown: verifyHook)
     }
 

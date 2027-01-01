@@ -38,7 +38,9 @@ public enum ContactsIntegration {
 
     // MARK: - Access
 
-    public static func requestAccess() -> Bool {
+    public static func requestAccess() -> Bool { Permissions.allows(.contacts) && askForAccess() }
+
+    static func askForAccess() -> Bool {
         let semaphore = DispatchSemaphore(value: 0)
         var granted = false
 
