@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 
 /// Read-only Music.app integration (Apple Music / Music.app on macOS).
@@ -242,7 +243,13 @@ public enum MusicIntegration {
     // MARK: - Now playing
 
     public static func nowPlaying() throws -> NowPlaying {
+        // Asking Music would open it, only to hear that nothing is playing.
+        guard isMusicRunning() else { return NowPlaying(state: "stopped", position: nil, track: nil) }
         return try controlAndReport(command: "", env: [:])
+    }
+
+    static var isMusicRunning: () -> Bool = {
+        !NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.Music").isEmpty
     }
 
     /// Body of a script that reads player state + current track into the

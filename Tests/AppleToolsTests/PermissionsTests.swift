@@ -16,10 +16,12 @@ final class PermissionsTests: XCTestCase {
     }
 
     private let fake = FakeSystem()
+    private let musicRunning = MusicIntegration.isMusicRunning
 
     override func setUp() {
         Permissions.system = fake
         Permissions.mode = .neverAsk
+        MusicIntegration.isMusicRunning = { true }
         // If a guard is ever missing, nothing real may happen on the machine running this.
         AppleScriptRunner.osascript = URL(fileURLWithPath: "/usr/bin/false")
     }
@@ -27,6 +29,7 @@ final class PermissionsTests: XCTestCase {
     override func tearDown() {
         Permissions.system = MacPermissionSystem()
         Permissions.mode = .ask
+        MusicIntegration.isMusicRunning = musicRunning
         AppleScriptRunner.osascript = URL(fileURLWithPath: "/usr/bin/osascript")
     }
 
@@ -83,6 +86,17 @@ final class PermissionsTests: XCTestCase {
 
         fake.afterOpening = .notAsked
         XCTAssertFalse(Permissions.allows(.controlMusic))
+    }
+
+    /// Shannon looks this up unasked, so it must not open Music or ask for anything.
+    func testWithMusicClosedNothingIsPlaying() {
+        MusicIntegration.isMusicRunning = { false }
+        fake.statuses[.controlMusic] = .unknown
+        let r = call(MusicTool(), ["action": "now-playing"])
+        XCTAssertFalse(r.isError)
+        XCTAssertTrue(r.result.contains("stopped"), r.result)
+        XCTAssertEqual(r.refused, [])
+        XCTAssertEqual(fake.opened, [])
     }
 
     func testAnAppKnownToBeRefusedIsNotOpened() {

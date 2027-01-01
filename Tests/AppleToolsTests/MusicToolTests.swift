@@ -3,6 +3,7 @@ import XCTest
 
 final class MusicToolTests: XCTestCase {
     var tool: MusicTool!
+    let savedRunning = MusicIntegration.isMusicRunning
     var savedRunner: ((String, [String: String], (() -> AppleScriptRunner.VerifyResult)?) -> (String, String?))!
 
     private let fs = "\u{1F}"  // field separator
@@ -12,10 +13,12 @@ final class MusicToolTests: XCTestCase {
         super.setUp()
         tool = MusicTool()
         savedRunner = MusicIntegration.runAppleScript
+        MusicIntegration.isMusicRunning = { true }
     }
 
     override func tearDown() {
         MusicIntegration.runAppleScript = savedRunner
+        MusicIntegration.isMusicRunning = savedRunning
         super.tearDown()
     }
 
